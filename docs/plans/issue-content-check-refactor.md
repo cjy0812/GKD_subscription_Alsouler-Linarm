@@ -49,10 +49,10 @@
 
 | 编号 | 生产问题 | 当前证据 | 计划处理方向 | 根因状态 |
 | --- | --- | --- | --- | --- |
-| P01 | 已关闭 Issue 编辑标题仍触发快照解析 | [#262](https://github.com/Lin-arm/GKD_subscription/issues/262) 第 1 项已勾选；当前 workflow 仅在 Job 条件中按事件和 payload state 过滤 | 明确事件活动类型与状态过滤；在执行副作用前再次读取当前 Issue 状态，避免陈旧 payload 决策 | 现象有记录；是否已彻底修复需回归验证 |
+| P01 | 已关闭 Issue 编辑标题仍触发快照解析 | [#262](https://github.com/Lin-arm/GKD_subscription/issues/262) 第 1 项；当前 issues 只订阅 opened/edited，Job 条件使用 github.event.issue.state != 'CLOSED'。GitHub Actions 表达式字符串比较不区分大小写，因此大小写不是缺陷；真正缺口是仅信任事件 payload，没有在副作用前重新读取当前 Issue。 | 保留明确的活动类型过滤；State Loader 读取当前 Issue state/body/labels；Reconciler 写入前再次校验实时 state 与 input fingerprint，当前已关闭或输入已过期时不执行正文分析结果的写操作。 | 事件过滤意图存在；过期 payload 风险已由架构确认。当前代码尚无实时状态复核。 |
 | P02 | 空安全事件崩溃，例如 activity id 为 null | [#274 Actions 记录](https://github.com/Lin-arm/GKD_subscription/actions/runs/30454964267)；#262 第 2 项；Lin-arm 确认 activityId 在应用启动、系统应用和高负载等情况下可能为 null | 将 null 视为可能出现的元数据缺失状态；在格式化前做空值保护，提供明确提示，不得让整个分析 Job 崩溃 | **崩溃路径已由当前代码确认**：`_parse_snapshot()` 用 `data.get("activityId", "")`，JSON 显式 null 会保留为 `None`；`short_activity_name()` 随后执行 `"." in activity_id` 会触发 `TypeError`。生产日志是否正好走到该栈仍待核对 |
 | P03 | issues-commit body 中引用的快照链接被误解析 | [#260 评论](https://github.com/Lin-arm/GKD_subscription/issues/260#issuecomment-5060273502)；#262 第 3 项。维护者明确表示：引用内容中的快照链接不应作为本次 Issue 输入 | 链接提取增加 Markdown 上下文/边界规则，排除引用块、代码块和说明文本中的非目标链接；用反例测试固定边界 | 误提取现象与预期边界有记录；具体解析规则仍需通过样本测试确定 |
-| P04 | 旧版快照判定问题 | [#268 评论](https://github.com/Lin-arm/GKD_subscription/issues/268#issuecomment-5080449315)；#262 第 4 项 | 将“链接类型识别”和“快照版本/内容识别”拆开；明确旧版判定依据并建立版本样本测试 | 具体错误类型和判定规则待核验 |
+| P04 | 旧版快照判定问题 | [#268](https://github.com/Lin-arm/GKD_subscription/issues/268) 的实际 Bot 评论已标注 ⚠️旧版快照，设备/GKD 信息也被正常解析。当前 snapshot_parser.py 将缺少 appInfo（或为 null）的 JSON 标记为 legacy，formatter.py 负责展示警告。 | 暂不把“旧版快照”当作解析故障。保留兼容解析与明确的 legacy 标记；补充旧格式/新格式样本测试，确认旧格式是否按预期降级展示。只有找到错误输出或兼容性回归证据，才改变版本接受策略。 | 现有样本支持“旧版标记正常工作”；原始问题是否另有诉求未证实。不应未经证据改成拒绝旧版。 |
 | P05 | 快照缓存功能不可靠 | #262 第 5 项；当前 workflow 使用固定 key `snapshots-${issue.number}`，并设置 `restore-keys: snapshots-`；save-cache Job 另有 `continue-on-error: true`。注意：[#465 运行日志](https://github.com/Lin-arm/GKD_subscription/actions/runs/42582510538)中的 `cache write denied` 来自 setup-uv 的**依赖缓存**，不是快照缓存；该次 `snapshots-465` 未命中，快照缓存保存 Job 因没有 `snapshots.json` 而跳过 | 缓存仅作可丢弃性能层；若保留，使用快照身份和 schema version 生成不可变 key；缓存失败不得影响业务结果 | 固定 Issue key 与 GitHub Cache 不可变语义构成结构性更新风险；#465 日志不构成“快照缓存写入权限失败”的证据。参考 [GitHub 缓存文档](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#cache-hits-and-misses) |
 | P06 | Issue 创建后短时间内再次编辑，触发重复 CI 和重复 Bot 评论 | [#262 第 6 项](https://github.com/Lin-arm/GKD_subscription/issues/262)；[#273 时间线](https://github.com/Lin-arm/GKD_subscription/issues/273)：Issue 在 15:15:53 与 15:16:18 各触发一次 `issues` Workflow（运行 [#30372498246](https://github.com/Lin-arm/GKD_subscription/actions/runs/30372498246)、[#30372532838](https://github.com/Lin-arm/GKD_subscription/actions/runs/30372532838)）；随后在 15:16:21、15:16:36 产生两条内容相同的 Bot 评论 | 增加按 Issue 编号的并发协调；执行副作用前重新读取最新状态并做幂等差异更新；明确 pending run 的队列策略 | **重复运行与重复评论已由时间线/运行记录确认**；当前 workflow 没有 concurrency 配置。GitHub 默认允许并发运行；并发组默认只保留一个 pending，后来的 pending 会替换之前的 pending，不能把它当 FIFO 队列 |
 | P07 | 多次评论补充快照后，Bot 汇总丢失先前评论中的快照 | [#353](https://github.com/Lin-arm/GKD_subscription/issues/353) 时间线：较早的 Bot 汇总包含 `ActivitySearch`，后续汇总加入 `PlayDetailActvity` 却遗漏 `ActivitySearch`。当前 `find-comment@v4` 未设置 `direction`，其默认值为 `first`、`nth=0`，会返回第一条匹配评论；Workflow 随后把该评论作为历史来源。隐藏旧评论的 GraphQL 查询也使用 `comments(first: 100)` 后 `head -1` | 按已确定边界删除历史评论合并、评论区转换和旧 Bot 评论查找/隐藏；正文事件只分析正文，评论事件只处理当前评论恢复 | **历史来源选取过旧评论的结构性原因已确认**；具体输出丢失由 #353 时间线佐证。参考 [find-comment v4 action.yml](https://github.com/peter-evans/find-comment/blob/v4/action.yml) |
@@ -60,7 +60,7 @@
 | P09 | 用户上传的文件并非快照，却被当作可转换链接 | [#405](https://github.com/Lin-arm/GKD_subscription/issues/405) 附件 ZIP 实际只包含 `Screenshot_2026-10-19-13-54-15-663_li.songe.gkd.jpg`，没有 JSON 快照文件；Bot 仍把它作为普通 GKD 链接展示 | 将“附件 URL 存在”“附件可下载”“附件是有效快照”分开判断；ZIP 内必须存在并通过结构校验的快照 JSON，否则返回附件无效提示 | **无效附件样本已实际检查**；当前提取器按 GitHub attachment URL 分类，解析失败后仍可能进入通用链接展示分支 |
 | P10 | Activity 名称截断过多 | #262 评论补充 [#422](https://github.com/Lin-arm/GKD_subscription/issues/422)，记录 `com.fanli.android.basicarc.ui.activity.SplashActivity` 被截断为 `SplashActivity`；当前 `short_activity_name()` 会取最后一个点号后的片段 | **默认显示简写**（如 `SplashActivity`），同时在该 Activity 名称旁提供默认折叠的 HTML `<details><summary>`，展开后显示完整类名。Tooltip（`title` 属性）仅作为可选增强，不作为唯一信息载体 | 展示决策已由用户确认；GitHub 官方文档确认 `<details>` 可用于 Issue/PR 评论等 Markdown 内容并默认折叠；Tooltip 在不同客户端的悬停体验不作为兼容性保证 |
 | P11 | 评论补充快照后，编辑正文又重新触发“缺失快照” | #262 评论补充 [#445](https://github.com/Lin-arm/GKD_subscription/issues/445)。当前 `_merge_links()` 在评论事件中合并旧 Bot 评论与当前评论；正文编辑时只提取正文。2026-12-05 用户提出删除评论区链接识别/转换，维护者同意，理由是新旧评论快照混杂、难以辨认链接归属 | 按已确认产品边界：评论只负责当前评论恢复；正文编辑只分析正文，不读取历史评论。明确告知用户正文编辑后不继承评论里的快照 | 现象与当前实现行为已确认；删除历史评论支持是用户与维护者明确同意的范围收缩 |
-| P12 | 有效快照未加载出具体信息 | [#465](https://github.com/Lin-arm/GKD_subscription/issues/465) 附件 ZIP 实际包含 `1794210767033.json` 和 `.webp`；JSON 含 `id`、`appId`、`activityId`、`appInfo`、`gkdAppInfo`、`device`、`nodes`。对应 [Actions 运行 #42582510538](https://github.com/Lin-arm/GKD_subscription/actions/runs/42582510538) 成功结束，但 Bot 只显示通用 GKD 链接 | 区分下载、ZIP 解包、JSON 识别、结构校验、元数据格式化各阶段；下载/解析失败必须保留错误类别，不能静默降级成“已加载” | 附件内容具备当前解析器所需的 JSON 文件名与主要字段；失败更可能发生在 CI 下载 GET 或解析调用链，但**根因尚未证实**，需增加阶段日志并用原始附件复测 |
+| P12 | 有效快照未加载出具体信息 | [#465](https://github.com/Lin-arm/GKD_subscription/issues/465) 的 Issue 附件是 MarketingPopupWebViewActivity ZIP；此前对原始 ZIP 的检查记录为包含时间戳命名的 JSON 与 WEBP，JSON 有 id/appId/activityId/appInfo/gkdAppInfo/device/nodes 等字段。当前 snapshot_parser.py 会优先找 snapshot.json，再回退到任意 .json；下载、ZIP 读取、JSON 解码异常均被 except 静默转成 None。上层收到 None 后会把附件回退成通用 GKD 链接，解释了用户看到的降级输出，但不能确定最初失败点。 | 为下载、HTTP 响应、ZIP 成员列表、JSON 候选、JSON 解码、结构校验、SnapshotInfo 构建、formatter 输出分别增加非敏感阶段诊断；保留明确 parse_failed 结果，不把解析失败伪装成普通 GKD 链接。用 #465 原始附件做端到端回归。 | 降级路径已由代码确认；具体失败阶段仍未证实。当前解析器允许任意 .json，但对失败原因全部吞错。 |
 
 ### 3.1 生产样本与 Actions 运行证据复核
 
@@ -106,7 +106,7 @@
 2. Workflow 定义了 `pre-check` 并输出 `needs_analysis`，但后续分析步骤使用的 `SKIP_ANALYSIS` 被固定表达式设置为 false；当前文件中未见将 `pre-check.outputs.needs_analysis` 接入分析条件的引用。应删除死逻辑或完成真实接线，不能保留误导性预检查。
 3. 当前缓存使用固定 Issue 级 key，且保存 Job `continue-on-error: true`。GitHub Actions Cache 的既有 key 内容不可修改，固定 Issue key 无法可靠保存后续更新；但 #465 日志中的 `cache write denied` 属于 setup-uv 依赖缓存，不是快照缓存。
 4. `IssueChecker.analyze()` 同时接收正文、当前评论、历史评论内容和历史来源，并通过 `_merge_links()` 混合输入；`find-comment@v4` 当前又使用默认 `direction=first`、`nth=0`，因此旧 Bot 评论可能成为过期的隐式状态来源。
-5. 当前 `NetworkCheckResult` 汇总了成功、404 与 uncertain 链接，但上层 `IssueChecker._get_network_status()` 在存在任意成功链接时优先返回 `ok`，可能掩盖同批次其他失败链接。是否已导致具体生产误判，需用混合结果测试验证。
+5. 当前 NetworkCheckResult 保留 good/fail/uncertain 三类链接；IssueChecker 的最终状态是 fail-first。需重点验证混合结果下 warning_type='recovery' 是否错误覆盖仍存在的失败/不确定链接。
 6. 当前 `handle-recovery` 依赖多个 handler Job 的 skipped/result 状态；恢复路径与多个并行副作用节点耦合，增加了状态组合数量。
 7. 已检查当前 `.github/workflows/` 下全部 5 个 Workflow；没有任何一个调用 `scripts/python/tests/run_tests.sh`。`check_fix_push.yml` 与 `pull_request_check.yml` 执行的是 pnpm check/format/lint，并未运行 Python unittest/Ruff；Python 测试目前没有接入真实 CI 门禁。
 8. 当前 workflow 对分析输出和缓存数据使用 Job outputs 传递；需要为输出缺失、空字符串、超长数据和步骤失败定义明确行为。
@@ -351,3 +351,134 @@ Reconciler 先读取当前状态，再计算差异并执行。标签操作只处
 - [ ] 实施批次、预期 CI 触发和回滚方式已列出。
 
 未满足上述门槛前，不修改生产业务 Workflow/Python 实现。
+
+
+## 12. 阶段 0 复核结论与最终实施基线（2026-12-15）
+
+本节是对前文调查项的证据校正与实施约束。若本节与前文旧描述冲突，以本节的复核结论为准。
+
+### 12.1 已纠正的判断
+
+1. **P01：大小写不是根因。** GitHub Actions 表达式字符串比较不区分大小写，故 CLOSED 与 closed 的比较不会仅因大小写而失效。当前缺口是 Workflow 只依据事件 payload 的状态；事件延迟或重放时，payload 可能不是执行时的最新状态。执行副作用前必须通过 GitHub API 重新读取当前 Issue。
+2. **P04：#268 当前证据更像兼容标记而非解析故障。** 原始 Bot 评论已成功输出 App、Activity、Android/GKD 版本与设备表，并显示“⚠️旧版快照”。当前 parser 在缺少 appInfo 时标记 legacy，formatter 显示警告。没有证据证明旧版标记本身错误；不得直接把旧格式改成拒绝。
+3. **网络归约：撤销“成功优先掩盖失败”的旧判断。** IssueChecker._get_network_status() 明确先检查 fail_urls，再检查 uncertain_urls，最后才是 good_links。但 recovery 逻辑存在更实质的问题：has_valid_snapshot 只要求任意一条链接进入 good_links，再加上存在任一工作流警告标签，就可能设置 warning_type='recovery'；它没有要求所有相关链接均无 404/uncertain。结果可能是失败警告与 recovery 同时生成，Recovery Job 随后清理失败标签/评论。Reducer 必须定义“全部必要条件通过”才允许恢复。
+4. **P12：已确认失败会被静默降级，尚未定位最初失败点。** parser 将下载/ZIP/JSON 异常吞成 None；上层再把无法解析的附件显示成通用 GKD 链接。因此“通用链接”不能证明解析成功。必须增加阶段诊断后才能确定 #465 最初在哪一步失败。
+5. **P06：并发建议更新。** GitHub 当前支持 concurrency.queue: max，同一组最多允许 100 个 pending，并按进入等待队列的时间 FIFO 处理；队列满时额外运行会被取消。不得同时配置 queue: max 与 cancel-in-progress: true。仍需用实时状态复核与 fingerprint 防止旧事件写回。
+6. **CI：最新两个相关检查已完成成功。** 当前 head 665cbf3345d31129ac1b7313ec867e70928bceeb 的 pull_request_check Run 49471494559 与 check_fix_push Run 49471485117 均为 completed/success。它们只验证当前文档变更触发的现有检查，不代表未来 Python/Workflow 测试门禁已建立。
+
+### 12.2 最终目标数据契约
+
+**EventContext**
+- event_name、event_action、delivery_id/run_id、issue_number、actor_login
+- issue_author_login、event_comment_id（仅评论事件）
+- event_body（事件输入原文，仅用于区分当前评论等必要用途）
+
+**CurrentIssueState**
+- 从 GitHub API 实时读取：state、body、labels、author、updated_at
+- 不以旧 Bot 评论、Job skipped 状态或 Cache 作为事实源
+
+**AnalysisResult**
+- input_fingerprint：对规范化后的当前 Issue body、事件类型/动作、当前评论 ID 与评论正文生成稳定摘要
+- links[]：原始 URL、规范化 URL、来源（body/current_comment）、类型、提取位置
+- network_checks[]：逐链接 ok/404/uncertain/skipped、HTTP 状态码、可重试性与错误类别
+- snapshots[]：有效性、格式版本、解析阶段、Activity 原始值及展示元数据
+- warnings[]：稳定 warning code、关联链接、用户可见文案
+- diagnostics[]：不含 token/隐私数据的阶段诊断
+- analysis_status：complete/partial/failed，不得把解析失败当作成功
+
+**DesiredIssueState**
+- 仅包含本 Workflow 管理的标签差异、marker 评论 upsert/delete、Issue open/closed 目标状态、正文转换评论动作
+- recovery_allowed 必须由完整规则计算，不允许由“存在任意一条成功链接”推断
+- 对混合链接，默认保留每条链接结果；只要仍存在应阻断恢复的 404/uncertain，就不得清除相应警告或 reopen
+- 对评论事件，只分析当前 Issue 作者的当前评论；不把正文和历史评论合并为快照输入
+
+### 12.3 推荐 Workflow 拓扑与权限
+
+采用 **Analyze（只读）→ Reconcile（写入）** 两个 Job，而不是把所有业务副作用散落到多个 handler Job：
+
+1. analyze：事件适配、读取当前 Issue、提取链接、快照解析、网络检查、纯函数 reducer；不执行 GitHub 写操作。
+2. reconcile：依赖 analyze 的结构化结果；重新读取当前 Issue，校验 fingerprint/state；只按差异写入标签、marker 评论和 Issue 状态；最后重新读取并验证结果。
+3. 两个 Job 之间只传递有 schema/version 的 JSON 结果；限制输出体积，使用安全编码，不将用户输入拼入 shell 命令。若分析结果可能超过 Job Output 限制，改用短期 artifact 并验证来源/完整性，不把大段原文塞进 outputs。
+4. 删除多个 handle-* Job 及其 needs.*.result == 'skipped' 领域判断。Job 运行状态仅用于编排，不代表业务状态。
+5. analyze 仅授予 contents: read（若只读 Issue API，则另授 issues: read）；reconcile 授予 issues: write。Workflow 默认权限收紧；不再全局授予 actions: write。
+6. 第一阶段移除快照 Cache restore/save，先建立无缓存正确性基线；确认确有性能收益后再单独恢复 Cache，使用快照身份 + schema version 的不可变 key。Cache 不参与任何业务判断。
+7. 并发按 Issue 编号设置 workflow-level concurrency，采用 queue: max、不启用 cancel-in-progress；明确 100 pending 上限。每次执行仍必须重新读取实时状态，不能把 concurrency 当作事务锁或恰好一次保证。
+8. 写操作采用 marker upsert 与差异标签更新；不删除非本 Workflow 管理的评论/标签。Issue API 多次写操作不是事务，Reconciler 必须可重入，并在部分成功后再次运行能够收敛。
+
+### 12.4 文件级实施映射
+
+| 文件/目录 | 变更职责 |
+| --- | --- |
+| .github/workflows/issue_content_check.yml | 重写事件过滤、Job 拓扑、concurrency、Job 权限；删除历史评论/多 handler/Cache 依赖 |
+| scripts/python/entry/check_issue.py | 只做输入适配与结构化输出，不再读取 HISTORY 环境变量 |
+| scripts/python/api/issue_checker.py | 移除 history_content/history_source/_merge_links；仅分析正文或当前评论 |
+| scripts/python/api/base.py | 逐链接检查结果建模；明确失败、部分成功与不确定状态，不用单一 status 丢失细节 |
+| scripts/python/core/extractor.py | Markdown 区块边界与来源追踪；覆盖引用块/代码块/普通文本/附件 |
+| scripts/python/core/snapshot_parser.py | 分阶段错误结果、ZIP/JSON 结构校验、旧版兼容与 Activity null 安全 |
+| scripts/python/core/checker.py | 网络请求错误分类与可重试信息 |
+| scripts/python/formatter.py | 安全输出、Activity 单行 summary 展示；保留完整类名 |
+| scripts/python/utils/models.py | Event/Link/Network/Snapshot/Analysis/DesiredState 数据契约 |
+| 新增 scripts/python/core/state_reducer.py | 纯函数：CurrentIssueState + AnalysisResult → DesiredIssueState |
+| 新增 scripts/python/api/reconciler.py（或等价 Workflow 脚本） | GitHub API 差异写入、marker upsert、最终状态验证 |
+| scripts/python/tests/ | 新增事件矩阵、reducer、混合网络、快照解析、回归样本测试 |
+| 新增 .github/workflows/python_ci.yml | PR/push 路径过滤；无条件运行 Ruff、unittest、Workflow YAML/actionlint 校验 |
+| scripts/python/tests/run_tests.sh | 移除依赖 origin/main..HEAD 的静默跳过逻辑；CI 直接调用测试命令 |
+| .claude/skills/gkd-issue-ci/SKILL.md、scripts/python/README.md | 更新架构、事件边界、测试命令和故障诊断说明 |
+
+文件名是实施映射建议；若阶段 0/1 发现现有模块边界更合适，可在实施 PR 中调整，但不得改变已确认的行为契约。
+
+### 12.5 必须新增的回归用例
+
+| 领域 | 用例 | 预期 |
+| --- | --- | --- |
+| 事件 | closed Issue 的旧 edited payload 到达，但 API 当前状态仍 closed | 不执行转换、恢复、关闭等写操作 |
+| 事件 | payload 显示 open，但实时 Issue 已 closed | 实时状态优先，拒绝旧输入 |
+| 事件 | 非作者评论、作者评论无链接、作者评论有链接 | 非作者无副作用；无链接 no-op；有效当前评论仅按恢复规则处理 |
+| 输入 | null body、null activityId、错误 JSON 类型、缺失字段 | 结构化 partial/invalid 结果，不抛未处理异常 |
+| 提取 | 引用块、代码块、commit 引用内容中的链接 | 不把被引用/代码中的 URL 当成用户提供的有效快照（按阶段 0 固化规则） |
+| 版本 | #268 legacy JSON 与当前 JSON | legacy 标记/展示稳定；兼容字段可解析，不擅自拒绝旧版 |
+| 附件 | #405 只有 JPEG 的 ZIP、#465 有 JSON + 图片的 ZIP | 前者 invalid_attachment；后者必须明确报告下载/解析各阶段 |
+| 网络 | good + 404、good + uncertain、仅 404、仅 uncertain | 保留逐链接状态；混合失败不能进入 recovery |
+| 恢复 | 已有 warning label + 任意一条 good，但另一条 404/uncertain | 不清除失败警告、不 reopen |
+| 幂等 | 同一 DesiredIssueState 连续执行两次 | 不新增重复评论，不反复改标签/状态 |
+| 并发 | opened + edited + 多次 comment 快速到达 | 同一 Issue 串行；旧 fingerprint no-op；最终状态与最新事实源一致 |
+| 权限 | analyze Job 与 reconcile Job 的 token permissions | 分析 Job 无写权限；只有 Reconciler 有 issues:write；无 actions:write |
+| 输出安全 | 用户 body/comment 含 shell 元字符、换行、伪造 marker、超长内容 | 不执行 shell 注入；marker 匹配严格；输出大小受控 |
+| 展示 | Activity 短名、完整类名、null、HTML 特殊字符 | 默认单行 summary；展开显示完整安全转义值；真实 GitHub 评论验证 HTML 渲染 |
+
+### 12.6 分阶段交付与依赖
+
+| 批次 | 内容 | 前置条件 | 交付门槛 |
+| --- | --- | --- | --- |
+| A. 行为契约与测试夹具 | 固化 P01–P12 证据等级、样本、标签/评论 marker 与恢复规则 | 用户批准 Plan | 测试矩阵覆盖所有已确认规则；未知根因标为未证实 |
+| B. 纯分析层 | extractor/parser/network models、Activity null、P04 legacy、P12 diagnostics | A | 单元测试全通过；不产生 GitHub 副作用 |
+| C. Reducer | DesiredIssueState、混合网络阻断恢复、事件状态规则 | B | 纯函数测试完整；所有状态分支可枚举 |
+| D. Workflow/Reconciler | 两 Job 拓扑、实时 State Loader、fingerprint、marker upsert、最小权限、并发 | C | 测试仓库/测试 Issue 集成验证；重复运行幂等 |
+| E. CI/文档/验收 | Python CI、actionlint、README/Skill、真实 GitHub Activity HTML 渲染 | B–D | 必需检查成功；回归矩阵全部通过；PR 审阅完成 |
+
+### 12.7 回滚与失败处理
+
+- 实施期间保留每批独立 commit；回滚优先 revert 最近一个批次，不在生产 Workflow 处于半迁移状态时同时启用新旧两套写入器。
+- 上线切换采用单一写入路径：新 Reconciler 验收通过后再移除旧 handlers；不得让新旧 workflow 同时写同一 Issue。
+- 若 Reconciler API 写入部分失败，保留诊断并让 Job 失败；重新运行时重新读取当前状态、重算差异，不以 || true 吞错。
+- Cache 暂时关闭不影响业务正确性；回滚时也不需要恢复 Cache。
+- 若 GitHub HTML 不支持 Activity summary 的预期交互，回退为独立 details 折叠块，不丢失完整 Activity 原值。
+
+### 12.8 仍未证实/必须在实施中验证
+
+- P12 原始附件首次下载或解析失败的精确阶段；当前代码只证明失败被吞并降级。
+- #405/#465 原始附件在当前 GitHub 环境下是否仍可重复下载；历史样本需要在测试仓库重放。
+- P03 引用块/代码块的最终排除规则；需与 Issue 模板真实写法及维护者预期核对。
+- GitHub 评论中 details/summary 的跨客户端渲染；真实评论验收不能由 Markdown 单元测试代替。
+- 单个 PR/Issue 的实际 Job Output 大小与评论最大长度；达到限制时必须使用短期 artifact 或安全文件传递。
+- 新 Reconciler 的 API 调用量、运行时长和速率限制；以测试仓库集成运行数据校准估算。
+
+### 12.9 实施批准门槛
+
+本 Plan 完成书面交付不等于授权实现。用户审阅并明确批准后，才进入实现阶段；实现开始前必须先将本 Plan 全文写入 Claude Code 官方 Plan 机制/文件，再按 A→E 批次执行。当前 PR 继续保持 Draft，业务 Workflow/Python 文件保持不变。
+
+### 12.10 官方行为依据
+
+- GitHub Actions 字符串比较规则：https://docs.github.com/en/actions/reference/workflows-and-actions/expressions
+- GitHub Actions concurrency 与 queue: max 上限/规则：https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
+- GitHub Issue webhook 状态与过期 payload 应重新读取当前 Issue：https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/issue-status-webhooks-and-workflows
