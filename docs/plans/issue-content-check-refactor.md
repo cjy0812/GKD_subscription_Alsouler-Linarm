@@ -58,7 +58,7 @@
 | P07 | 多次评论补充快照后，Bot 汇总丢失先前评论中的快照 | [#353](https://github.com/Lin-arm/GKD_subscription/issues/353) 时间线：较早的 Bot 汇总包含 `ActivitySearch`，后续汇总加入 `PlayDetailActvity` 却遗漏 `ActivitySearch`。当前 `find-comment@v4` 未设置 `direction`，其默认值为 `first`、`nth=0`，会返回第一条匹配评论；Workflow 随后把该评论作为历史来源。隐藏旧评论的 GraphQL 查询也使用 `comments(first: 100)` 后 `head -1` | 按已确定边界删除历史评论合并、评论区转换和旧 Bot 评论查找/隐藏；正文事件只分析正文，评论事件只处理当前评论恢复 | **历史来源选取过旧评论的结构性原因已确认**；具体输出丢失由 #353 时间线佐证。参考 [find-comment v4 action.yml](https://github.com/peter-evans/find-comment/blob/v4/action.yml) |
 | P08 | 评论补充快照后，后续正文编辑再次触发缺失快照 | [#395](https://github.com/Lin-arm/GKD_subscription/issues/395) 对应运行依次为：issues [#37961646450](https://github.com/Lin-arm/GKD_subscription/actions/runs/37961646450)（16:47）、issue_comment [#37966225036](https://github.com/Lin-arm/GKD_subscription/actions/runs/37966225036)（17:26）、issues [#37967823979](https://github.com/Lin-arm/GKD_subscription/actions/runs/37967823979)（17:39）。评论运行恢复并重新打开 Issue；之后正文编辑运行仍只看到不含快照的正文，因而再次添加缺失标签并关闭 | 按已确认边界，评论事件只恢复当前评论所补充的快照；后续正文编辑只检查正文。将此作为明确的行为边界和回归测试，不把该样本误判为并发竞态 | **这组运行时间不重叠**，不能证明并发覆盖；它证明的是评论输入与正文输入的来源不同，以及正文不含快照时再次编辑会重新判缺失 |
 | P09 | 用户上传的文件并非快照，却被当作可转换链接 | [#405](https://github.com/Lin-arm/GKD_subscription/issues/405) 附件 ZIP 实际只包含 `Screenshot_2026-10-19-13-54-15-663_li.songe.gkd.jpg`，没有 JSON 快照文件；Bot 仍把它作为普通 GKD 链接展示 | 将“附件 URL 存在”“附件可下载”“附件是有效快照”分开判断；ZIP 内必须存在并通过结构校验的快照 JSON，否则返回附件无效提示 | **无效附件样本已实际检查**；当前提取器按 GitHub attachment URL 分类，解析失败后仍可能进入通用链接展示分支 |
-| P10 | Activity 名称截断过多 | #262 评论补充 [#422](https://github.com/Lin-arm/GKD_subscription/issues/422)，记录 `com.fanli.android.basicarc.ui.activity.SplashActivity` 被截断为 `SplashActivity`；当前 `short_activity_name()` 会取最后一个点号后的片段 | 始终保留原始完整类名；展示层再按产品约定决定完整显示或简写。**最终评论显示格式待用户确认** | 截断行为由代码确认；用户期望的最终展示格式尚待确认 |
+| P10 | Activity 名称截断过多 | #262 评论补充 [#422](https://github.com/Lin-arm/GKD_subscription/issues/422)，记录 `com.fanli.android.basicarc.ui.activity.SplashActivity` 被截断为 `SplashActivity`；当前 `short_activity_name()` 会取最后一个点号后的片段 | **默认显示简写**（如 `SplashActivity`），同时在该 Activity 名称旁提供默认折叠的 HTML `<details><summary>`，展开后显示完整类名。Tooltip（`title` 属性）仅作为可选增强，不作为唯一信息载体 | 展示决策已由用户确认；GitHub 官方文档确认 `<details>` 可用于 Issue/PR 评论等 Markdown 内容并默认折叠；Tooltip 在不同客户端的悬停体验不作为兼容性保证 |
 | P11 | 评论补充快照后，编辑正文又重新触发“缺失快照” | #262 评论补充 [#445](https://github.com/Lin-arm/GKD_subscription/issues/445)。当前 `_merge_links()` 在评论事件中合并旧 Bot 评论与当前评论；正文编辑时只提取正文。2026-12-05 用户提出删除评论区链接识别/转换，维护者同意，理由是新旧评论快照混杂、难以辨认链接归属 | 按已确认产品边界：评论只负责当前评论恢复；正文编辑只分析正文，不读取历史评论。明确告知用户正文编辑后不继承评论里的快照 | 现象与当前实现行为已确认；删除历史评论支持是用户与维护者明确同意的范围收缩 |
 | P12 | 有效快照未加载出具体信息 | [#465](https://github.com/Lin-arm/GKD_subscription/issues/465) 附件 ZIP 实际包含 `1794210767033.json` 和 `.webp`；JSON 含 `id`、`appId`、`activityId`、`appInfo`、`gkdAppInfo`、`device`、`nodes`。对应 [Actions 运行 #42582510538](https://github.com/Lin-arm/GKD_subscription/actions/runs/42582510538) 成功结束，但 Bot 只显示通用 GKD 链接 | 区分下载、ZIP 解包、JSON 识别、结构校验、元数据格式化各阶段；下载/解析失败必须保留错误类别，不能静默降级成“已加载” | 附件内容具备当前解析器所需的 JSON 文件名与主要字段；失败更可能发生在 CI 下载 GET 或解析调用链，但**根因尚未证实**，需增加阶段日志并用原始附件复测 |
 
@@ -78,6 +78,26 @@
 
 6. **#262 的评论功能收缩已有明确共识：** 2026-12-05 用户提出删除后续评论链接识别/转换，维护者回复同意。实施时应直接删除旧历史评论状态路径，而不是尝试修补旧 Bot 评论的排序、去重和隐藏逻辑。
 
+### 3.2 Activity 名称展示约定（P10）
+
+用户已确认采用“简写优先、完整值可展开”的展示方式：
+
+- 主视图只显示类名末尾部分，例如 `SplashActivity`，避免长包名挤占 Bot 评论。
+- 完整 Activity 类名必须保留在分析数据中，不得在解析阶段丢弃包名。
+- 在简写旁输出默认折叠的 GitHub Markdown HTML：
+
+```html
+<details>
+<summary>查看完整 Activity</summary>
+
+`com.fanli.android.basicarc.ui.activity.SplashActivity`
+
+</details>
+```
+
+- GitHub 官方文档明确支持 `<details>` / `<summary>` 折叠内容，默认不带 `open` 属性即折叠；评论读者可主动展开。参考 [GitHub：Organizing information with collapsed sections](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/organizing-information-with-collapsed-sections)。
+- `title` 属性可作为额外 Tooltip 提示尝试，但不能替代折叠内容：触屏设备没有稳定的悬停交互，且不同 GitHub 客户端的 Tooltip 呈现不应作为核心可用性保证。
+- 测试需验证：短类名、完整限定类名、Activity 缺失/null、折叠默认状态、展开后完整字符串未截断/转义损坏。
 ### 3.2 当前代码可直接确认的结构性风险
 
 以下不是根因推断，而是当前上游代码/配置中可直接观察到的事实：
