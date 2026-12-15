@@ -14,7 +14,7 @@
       "issue": "https://github.com/Lin-arm/GKD_subscription/issues/262",
       "event": "issues.edited",
       "evidence": "confirmed",
-      "symptom": "已关闭 Issue 编辑仍可能进入分析链。",
+      "symptom": "关闭后的 Issue 编辑事件存在使用过期 webhook payload 继续进入分析链的风险；当前 workflow 只检查事件 payload 中的 state。",
       "code_evidence": [
         ".github/workflows/issue_content_check.yml: analyze.if 读取 github.event.issue.state；未见实时 Issue state 复核"
       ],
@@ -27,7 +27,7 @@
         }
       },
       "expected": "副作用前读取实时 Issue；当前已关闭时不执行正文分析写操作。",
-      "root_cause": "当前 workflow 未读取实时 Issue 可由代码确认；生产事件是否在 webhook 后状态变化仍待事件样本验证。",
+      "root_cause": "缺少副作用前实时 Issue 状态复核由当前代码确认；该生产事件是否携带过期/非关闭状态 payload 尚未用原始 webhook 样本验证。",
       "redactions": []
     },
     {
@@ -97,7 +97,10 @@
       },
       "expected": "可解析字段继续展示；缺少新版字段时标记 legacy，不擅自拒绝旧格式。",
       "root_cause": "Bot legacy 展示可观察；原始 JSON/ZIP 未取得，合成结构不得当作原始快照。",
-      "redactions": ["snapshot id", "设备型号"]
+      "redactions": [
+        "snapshot id",
+        "设备型号"
+      ]
     },
     {
       "case_id": "P05",
@@ -180,7 +183,9 @@
       },
       "expected": "评论事件只使用 Issue 作者当前评论；不读取/合并历史评论，不转换评论区快照。",
       "root_cause": "历史评论输入路径已由代码确认；遗漏现象有时间线证据。",
-      "redactions": ["快照 URL 与 ID"]
+      "redactions": [
+        "快照 URL 与 ID"
+      ]
     },
     {
       "case_id": "P08",
@@ -201,11 +206,16 @@
         "kind": "synthetic_event_sequence",
         "body": "正文不包含快照 URL",
         "author_comment": "[snapshot](<redacted-attachment-url>)",
-        "events": ["issue_comment.created", "issues.edited"]
+        "events": [
+          "issue_comment.created",
+          "issues.edited"
+        ]
       },
       "expected": "作者当前评论只触发窄范围恢复；后续正文编辑独立校验当前正文，不继承评论快照。",
       "root_cause": "输入来源不同有证据；该样本不能作为并发竞态证据。",
-      "redactions": ["附件 URL"]
+      "redactions": [
+        "附件 URL"
+      ]
     },
     {
       "case_id": "P09",
@@ -225,7 +235,9 @@
       },
       "expected": "附件存在/可下载/有效快照分开判定；无 JSON 或无效 ZIP 返回 invalid_attachment，不伪装为普通 GKD 链接。",
       "root_cause": "Bot 降级展示可观察；ZIP 成员清单本次不可复核，根因仍待验证。",
-      "redactions": ["未保存附件二进制"]
+      "redactions": [
+        "未保存附件二进制"
+      ]
     },
     {
       "case_id": "P10",
@@ -264,7 +276,9 @@
       },
       "expected": "当前作者当前评论只承担恢复职责；后续正文编辑只分析正文；不合并历史评论。",
       "root_cause": "产品边界已由用户与维护者确认；原始 webhook payload 未取得。",
-      "redactions": ["附件 URL"]
+      "redactions": [
+        "附件 URL"
+      ]
     },
     {
       "case_id": "P12",
@@ -283,12 +297,17 @@
       "fixture": {
         "kind": "archive_metadata_unavailable",
         "filename": "_MarketingPopupWebViewActivity-20261109155247-2.zip",
-        "historically_observed_members": ["timestamp-named JSON", "WEBP"],
+        "historically_observed_members": [
+          "timestamp-named JSON",
+          "WEBP"
+        ],
         "note": "来自既有调查记录，本次未重新核验。"
       },
       "expected": "下载、ZIP 成员筛选、JSON 解码、结构校验、SnapshotInfo 构建分别诊断；parse_failed 不得伪装为普通 GKD 链接。",
       "root_cause": "静默失败与降级路径由代码确认；首次失败的具体阶段未证实。",
-      "redactions": ["未保存附件二进制"]
+      "redactions": [
+        "未保存附件二进制"
+      ]
     }
   ]
 }
