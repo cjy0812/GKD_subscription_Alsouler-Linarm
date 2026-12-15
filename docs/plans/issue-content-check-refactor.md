@@ -482,3 +482,139 @@ Reconciler 先读取当前状态，再计算差异并执行。标签操作只处
 - GitHub Actions 字符串比较规则：https://docs.github.com/en/actions/reference/workflows-and-actions/expressions
 - GitHub Actions concurrency 与 queue: max 上限/规则：https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
 - GitHub Issue webhook 状态与过期 payload 应重新读取当前 Issue：https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/issue-status-webhooks-and-workflows
+
+
+## 13. 可逐项执行的实施 Checklist
+
+> 本节是实施时实际逐项勾选的任务清单，不是概述。所有项目当前保持未勾选；只有完成对应代码、测试和证据记录后才能勾选。每项任务必须在实施 PR/commit 中能定位到变更或验证结果。阶段依赖为 0 → 1/2 → 3 → 4 → 5 → 6。
+
+### 阶段 0 — 行为契约与测试样本冻结
+
+- [ ] 0.1 建立 `tests/fixtures/issues/` 样本目录，分别保存 P01–P12 的脱敏输入、事件类型、Issue 当前状态和预期输出。
+- [ ] 0.2 为每个生产问题建立追踪表：Issue 链接、Actions run、输入样本、当前代码路径、已证实事实、未证实假设、对应测试编号。
+- [ ] 0.3 固化事件矩阵：`issues.opened`、`issues.edited`、已关闭 Issue 的 edited、作者评论、非作者评论、重复事件。
+- [ ] 0.4 固化标签与评论 marker 清单，标明哪些由本 Workflow 管理、哪些绝不可删除；为关闭/重开定义明确前置条件。
+- [ ] 0.5 固化评论边界测试：当前作者评论可用于恢复；历史评论不参与分析；非作者评论不触发写操作；评论内容不转换成 Bot 评论。
+- [ ] 0.6 固化正文边界测试：正文 opened/edited 只以当前正文为输入；评论恢复后正文编辑仍重新校验正文。
+- [ ] 0.7 为 P03 准备普通链接、Markdown 引用块、代码块、commit body 引用、图片链接和多链接混合样本；先记录维护者认可的预期。
+- [ ] 0.8 为 P04 准备 #268 legacy JSON 与至少一个当前格式 JSON；确认旧版字段缺失时应显示警告而非误报解析成功/失败。
+- [ ] 0.9 为 P09/P12 准备 #405 无 JSON 的 ZIP 与 #465 含 JSON/图片的 ZIP；记录 ZIP 成员清单与脱敏 JSON 结构。
+- [ ] 0.10 冻结 Activity 展示样本：短类名、完整限定类名、null、特殊 HTML 字符；记录真实 GitHub 评论验证方式。
+- [ ] 0.11 将所有不能复现的生产问题标记为“未证实根因”，不得以猜测补齐预期。
+
+**阶段验收：** P01–P12 每项都有证据等级、样本或明确的“无法取得样本”记录；关键业务边界有可执行测试输入。
+
+### 阶段 1 — 事件适配与输入边界
+
+- [ ] 1.1 重构 `.github/workflows/issue_content_check.yml` 的 `on` 与 job 条件，明确允许的 event/action 组合。
+- [ ] 1.2 新增/整理 EventContext 模型，统一解析 event name、action、Issue number、actor、Issue author、comment ID。
+- [ ] 1.3 从 GitHub API 读取 CurrentIssueState（state/body/labels/author/updated_at），不把 webhook payload 当作副作用执行时的最终事实。
+- [ ] 1.4 在 Reconciler 执行任何写操作前再次读取 Issue，若已关闭、Issue 内容已变化或 fingerprint 不匹配，则拒绝使用过期分析结果。
+- [ ] 1.5 将 `issue_comment.created` 限定为 Issue 作者本人当前评论；非作者评论直接 no-op。
+- [ ] 1.6 评论事件只传递当前 comment ID/body；移除历史评论正文、历史评论 ID 和旧 Bot 评论作为分析输入的接口。
+- [ ] 1.7 删除 Workflow 中查找旧 Bot 评论、读取历史评论、查询旧评论 Node ID、GraphQL minimize/hide 旧评论的步骤。
+- [ ] 1.8 删除 Python 中 `history_content`、`history_source`、`_merge_links()` 及其调用方；同步移除 `HISTORY_*` 环境变量。
+- [ ] 1.9 删除未消费的 `pre-check/needs_analysis` 输出与固定为 false 的 `SKIP_ANALYSIS`，或以独立需求和测试证明必须保留后再接线。
+- [ ] 1.10 对 null body、null comment、缺失 labels、缺失 author、错误 JSON 类型和 null activityId 做显式校验并返回结构化结果。
+- [ ] 1.11 对 workflow 权限按 Job 拆分：分析步骤只读；只有执行 GitHub 写操作的 Job 获得 `issues: write`。
+- [ ] 1.12 对用户可控输入不使用 shell 字符串拼接；所有 CLI 参数使用安全参数传递或结构化文件输入。
+
+**阶段验收：** 事件矩阵测试通过；评论历史路径完全移除；过期 payload 不可能直接触发写操作；空值不会导致未处理异常。
+
+### 阶段 2 — 链接提取、附件与快照解析
+
+- [ ] 2.1 重构 `scripts/python/core/extractor.py`，让每个 LinkInfo 保留来源、原始 URL、规范化 URL、Markdown display text 和文本位置。
+- [ ] 2.2 为 Markdown 引用块、代码块、普通段落、图片、GitHub attachment、commit 引用内容分别实现提取规则。
+- [ ] 2.3 明确 P03 的引用链接排除策略；在样本测试通过前，不扩大或缩小链接识别范围。
+- [ ] 2.4 在附件处理链中分开记录 URL 类型识别、HTTP 下载、响应状态、ZIP 打开、ZIP 成员筛选、JSON 解码、结构校验、SnapshotInfo 构建。
+- [ ] 2.5 修改 `scripts/python/core/snapshot_parser.py`，将异常吞成 `None` 的路径改为带阶段与错误类别的结构化 ParseResult。
+- [ ] 2.6 对 ZIP 设置成员数量、单文件大小、总解压大小和路径安全检查，拒绝路径穿越/异常压缩包；不把普通图片 ZIP 判成快照。
+- [ ] 2.7 定义快照 JSON 候选选择规则；优先级、多个 JSON 冲突、无 JSON、损坏 JSON 均有确定结果。
+- [ ] 2.8 保留 P04 legacy 兼容路径；用 #268 样本验证旧格式能被识别并显示 legacy 警告。
+- [ ] 2.9 修复 Activity ID 为 null/缺失时的解析与格式化；不得丢失可用的 package/activity 原始值。
+- [ ] 2.10 将 Activity 简写逻辑限制在 formatter；完整类名始终保留在模型中。
+- [ ] 2.11 按用户确认的单行 summary 结构输出 Activity；HTML 特殊字符必须转义。
+- [ ] 2.12 在 #405 样本上验证结果为 invalid_attachment，而不是普通 GKD 快照链接。
+- [ ] 2.13 在 #465 样本上验证每个阶段诊断；若仍失败，输出具体失败阶段，不再静默回退为普通 GKD 链接。
+- [ ] 2.14 对下载超时、403、404、5xx、无效 ZIP、缺 JSON、JSON 解码失败、字段缺失分别建立测试。
+
+**阶段验收：** #268/#405/#465 样本回归通过；解析失败有明确错误类别；null Activity 不崩溃；完整 Activity 值保留。
+
+### 阶段 3 — 网络结果、Reducer 与状态协调
+
+- [ ] 3.1 重构 `scripts/python/api/base.py` 的网络结果模型，逐链接保存 ok/404/uncertain/skipped、HTTP 状态和错误类别。
+- [ ] 3.2 在 `scripts/python/core/checker.py` 中统一网络错误分类与重试属性；不能将超时/403/5xx 混为 404。
+- [ ] 3.3 修正 `IssueChecker.analyze()` 的 recovery 条件：存在 good link 不足以恢复；仍有阻断性 404/uncertain 时不得清除警告或 reopen。
+- [ ] 3.4 新增 `scripts/python/core/state_reducer.py`，实现 CurrentIssueState + AnalysisResult → DesiredIssueState 的纯函数。
+- [ ] 3.5 为 reducer 定义显式状态：no-op、warning、close、recovery、partial、failed；每个状态列出触发条件和禁止副作用。
+- [ ] 3.6 将标签增删规则集中到 reducer 输出；只管理本 Workflow 明确拥有的标签。
+- [ ] 3.7 为警告评论定义稳定 marker 与唯一键；同一 marker 只能 upsert 一条，不依赖 first comment 查询。
+- [ ] 3.8 新增 Reconciler（建议 `scripts/python/api/reconciler.py`），集中执行标签差异、评论 upsert、Issue 状态变更。
+- [ ] 3.9 为 Reconciler 写操作定义固定顺序与部分失败行为；任何 API 写失败必须保留诊断并使 Job 失败。
+- [ ] 3.10 Reconciler 执行后重新读取 Issue/labels/comments，核对实际状态是否等于 DesiredIssueState。
+- [ ] 3.11 对同一 DesiredIssueState 连续执行两次，验证第二次执行不重复创建评论、不重复修改标签、不重复切换 Issue 状态。
+- [ ] 3.12 明确恢复时删除哪些 marker/标签；不得删除非本 Workflow 管理的评论或用户标签。
+
+**阶段验收：** 混合 good+404、good+uncertain 不会错误恢复；reducer 纯函数测试通过；Reconciler 重复执行幂等且有最终状态验证。
+
+### 阶段 4 — Workflow 拓扑、并发与缓存
+
+- [ ] 4.1 将 Workflow 调整为 Analyze（只读分析）与 Reconcile（写入协调）两个明确 Job；如阶段实测证明单 Job 更安全/简单，可记录证据后调整，但权限边界不得扩大。
+- [ ] 4.2 Analyze Job 输出带 schema version 的结构化 AnalysisResult；校验输出缺失、格式错误和超限。
+- [ ] 4.3 若 Job Output 体积不足，使用短期 Artifact 传递；校验 Artifact 来源、run ID、Issue number 与 fingerprint。
+- [ ] 4.4 Reconcile Job 在写入前重新读取当前 Issue，并核对实时 state 与 fingerprint。
+- [ ] 4.5 按 Issue number 配置 concurrency group；使用 `queue: max` 时明确 100 pending 上限和队列满时的失败/重试处理。
+- [ ] 4.6 不将 concurrency 当作事务锁；旧事件即使排队执行，也必须通过 fingerprint/state 检查。
+- [ ] 4.7 默认移除快照 Cache restore/save，验证完全无缓存时业务正确。
+- [ ] 4.8 若基准测试证明 Cache 有必要，再实现快照身份 + schema version 的不可变 cache key；不得使用过宽 restore prefix 读入其他快照。
+- [ ] 4.9 将 `actions: write` 从 Workflow 顶层移除；只在确实保存 Cache 的独立 Job 授予必要权限（若该阶段仍保留 Cache）。
+- [ ] 4.10 对分析 Job、协调 Job 的 `contents/issues/actions` permissions 做逐项审查并记录理由。
+- [ ] 4.11 删除以 Job skipped/result 状态推导业务恢复状态的分支；业务状态全部由 DesiredIssueState 决定。
+
+**阶段验收：** 并发事件最终状态收敛到最新 Issue；无缓存路径通过全套测试；分析 Job 无写权限；Job 输出安全且可验证。
+
+### 阶段 5 — 自动化测试与 CI 门禁
+
+- [ ] 5.1 为 P01–P12 建立测试追踪 ID，并确保每个已确认问题至少有一个自动化回归测试。
+- [ ] 5.2 为 extractor 建立 Markdown/链接边界单元测试。
+- [ ] 5.3 为 snapshot parser 建立 legacy/current/null/invalid ZIP/invalid JSON 测试。
+- [ ] 5.4 为 network checker 建立 good/404/uncertain 混合状态测试。
+- [ ] 5.5 为 reducer 建立状态转换表驱动测试，覆盖所有允许/禁止的副作用组合。
+- [ ] 5.6 为 Reconciler 建立 API mock 测试，覆盖重复执行、部分写入失败、状态在分析后变化。
+- [ ] 5.7 为 Workflow 建立 YAML/actionlint 检查，并验证事件过滤、concurrency、permissions 和 Job needs。
+- [ ] 5.8 新增 `.github/workflows/python_ci.yml`，在相关 Python/YAML 文件变更时运行 Ruff、unittest、actionlint。
+- [ ] 5.9 确保 Python CI 不依赖 `origin/main..HEAD` 才决定是否运行测试；PR checkout 缺少历史时也必须执行。
+- [ ] 5.10 确保任一测试失败都会使必需 CI 检查失败；不得使用 `continue-on-error` 或吞错让失败变绿。
+- [ ] 5.11 在测试仓库/测试 Issue 执行集成测试，验证评论 marker、标签和 Issue 状态真实行为。
+- [ ] 5.12 用真实 GitHub Issue/PR 评论验证 Activity `<details><summary>` 渲染；若不兼容，执行既定回退方案。
+- [ ] 5.13 保存每次关键测试的命令、结果、CI run URL 和失败修复记录。
+
+**阶段验收：** Python、Workflow 和回归样本检查成为真实 CI 门禁；所有必需检查成功；真实 GitHub 渲染/副作用已验证。
+
+### 阶段 6 — 文档、上线切换与交付
+
+- [ ] 6.1 更新 `.claude/skills/gkd-issue-ci/SKILL.md`，删除历史评论合并和旧 Job 拓扑说明。
+- [ ] 6.2 更新 `scripts/python/README.md`、`reference.md`、测试说明和 Workflow 注释。
+- [ ] 6.3 更新 PR 描述中的阶段 checklist，逐项标记已完成任务并链接对应 commit/CI run。
+- [ ] 6.4 检查新旧 Workflow 是否可能同时对同一 Issue 写入；确保切换窗口只有一条有效写入路径。
+- [ ] 6.5 在测试仓库完成端到端验证后，再将新 Workflow 切换到目标分支。
+- [ ] 6.6 按批次提交并保留可独立 revert 的 commit；记录每批次回滚命令/commit。
+- [ ] 6.7 验证回滚后旧 Workflow 可恢复运行，且不会与新 Reconciler 双写。
+- [ ] 6.8 汇总 P01–P12 处理状态：fixed / behavior-by-design / not-reproduced / deferred，并附证据链接。
+- [ ] 6.9 完成代码审阅、CI 全绿和人工验收后，才将 PR 从 Draft 转为 Ready for review。
+- [ ] 6.10 未经明确批准，不合并 PR、不修改上游仓库、不在生产 Issue 上做破坏性测试。
+
+**阶段验收：** 文档/代码/Workflow 一致；每个 checklist 项可追踪到代码或验证证据；回滚路径验证；人工审阅通过。
+
+### 全局完成定义（Definition of Done）
+
+- [ ] DOD-1：P01–P12 每项均有最终处理状态和证据链接。
+- [ ] DOD-2：评论历史合并/转换/隐藏代码路径已完全删除。
+- [ ] DOD-3：所有副作用由单一、可重入 Reconciler 执行。
+- [ ] DOD-4：分析使用实时 Issue 状态，过期 fingerprint 不得写入。
+- [ ] DOD-5：混合网络失败不会触发错误 recovery。
+- [ ] DOD-6：解析失败不会被伪装成普通 GKD 链接。
+- [ ] DOD-7：Python unittest、Ruff、Workflow YAML/actionlint 已纳入真实 CI。
+- [ ] DOD-8：权限最小化、并发策略、缓存降级和回滚均有验证证据。
+- [ ] DOD-9：真实 GitHub 评论中的 Activity 展示和 Reconciler 副作用已验证。
+- [ ] DOD-10：所有必要 CI 成功，PR 完成审阅；用户明确批准后方可合并。
