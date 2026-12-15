@@ -68,12 +68,12 @@
 
 | Marker | 语义/所有权 | 本 Workflow 允许的动作 |
 |---|---|---|
-| <!-- gkd-warning-missing --> | Workflow warning | 仅更新/清理本 marker 所属评论 |
-| <!-- gkd-warning-unreachable --> | Workflow warning | 仅更新/清理本 marker 所属评论 |
-| <!-- gkd-warning-404 --> | Workflow warning | 仅更新/清理本 marker 所属评论 |
-| <!-- gkd-warning-uncertain --> | Workflow warning | 仅更新/清理本 marker 所属评论 |
-| <!-- gkd-warning-recovery --> | Workflow recovery notice | 仅更新/清理本 marker 所属评论 |
-| <!-- gkd-bot-comment --> | 现有 Bot 转换输出 | 评论事件不再读取/合并/隐藏历史内容；正文事件是否创建转换输出由后续阶段实现 |
+| &lt;!-- gkd-warning-missing --&gt; | Workflow warning | 仅更新/清理本 marker 所属评论 |
+| &lt;!-- gkd-warning-unreachable --&gt; | Workflow warning | 仅更新/清理本 marker 所属评论 |
+| &lt;!-- gkd-warning-404 --&gt; | Workflow warning | 仅更新/清理本 marker 所属评论 |
+| &lt;!-- gkd-warning-uncertain --&gt; | Workflow warning | 仅更新/清理本 marker 所属评论 |
+| &lt;!-- gkd-warning-recovery --&gt; | Workflow recovery notice | 仅更新/清理本 marker 所属评论 |
+| &lt;!-- gkd-bot-comment --&gt; | 现有 Bot 转换输出 | 评论事件不再读取/合并/隐藏历史内容；正文事件是否创建转换输出由后续阶段实现 |
 
 保护条件：不删除用户评论；不删除非本 Workflow marker 的 Bot 评论；不删除/覆盖用户管理标签；不得把 !bot 当作 Workflow-owned label。
 
