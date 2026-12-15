@@ -1,0 +1,313 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-15",
+  "branch": "refactor/issue-content-check",
+  "policy": "仅收录公开 Issue/Workflow 证据与明确标注的合成输入；不保存凭证、个人隐私或未经验证的生产 payload。",
+  "evidence_levels": {
+    "confirmed": "当前代码或原始公开记录可直接证明",
+    "observed": "Issue 时间线/评论/Bot 输出记录了现象，但根因未必确定",
+    "unverified": "原始样本不可得或证据不足"
+  },
+  "cases": [
+    {
+      "case_id": "P01",
+      "issue": "https://github.com/Lin-arm/GKD_subscription/issues/262",
+      "event": "issues.edited",
+      "evidence": "confirmed",
+      "symptom": "已关闭 Issue 编辑仍可能进入分析链。",
+      "code_evidence": [
+        ".github/workflows/issue_content_check.yml: analyze.if 读取 github.event.issue.state；未见实时 Issue state 复核"
+      ],
+      "fixture": {
+        "kind": "synthetic_event_minimum",
+        "action": "edited",
+        "issue": {
+          "state": "closed",
+          "body": "✅ 请核对以下内容"
+        }
+      },
+      "expected": "副作用前读取实时 Issue；当前已关闭时不执行正文分析写操作。",
+      "root_cause": "当前 workflow 未读取实时 Issue 可由代码确认；生产事件是否在 webhook 后状态变化仍待事件样本验证。",
+      "redactions": []
+    },
+    {
+      "case_id": "P02",
+      "issue": "https://github.com/Lin-arm/GKD_subscription/issues/274",
+      "runs": [
+        "https://github.com/Lin-arm/GKD_subscription/actions/runs/30454964267"
+      ],
+      "event": "issues.opened",
+      "evidence": "confirmed",
+      "symptom": "activityId 显式 null 时格式化路径可能 TypeError。",
+      "code_evidence": [
+        "snapshot_parser.py: data.get('activityId','') 保留显式 null",
+        "utils/common.py: short_activity_name 对 activity_id 执行 '.' in activity_id",
+        "Issue #274 comment 要求重新截取缺少 activityid 的快照"
+      ],
+      "fixture": {
+        "kind": "synthetic_json_fragment",
+        "snapshot": {
+          "activityId": null
+        }
+      },
+      "expected": "null、缺失、空字符串均不得导致异常；输出明确的 Activity 缺失诊断。",
+      "root_cause": "异常路径由当前代码静态确认；#274 对应生产 run 的具体栈尚未复核。",
+      "redactions": []
+    },
+    {
+      "case_id": "P03",
+      "issue": "https://github.com/Lin-arm/GKD_subscription/issues/260",
+      "event": "issues.edited",
+      "evidence": "observed",
+      "symptom": "commit/评论引用内容中的快照链接被作为当前正文链接提取。",
+      "code_evidence": [
+        "Issue #260 comment：引用内容含快照链接，维护者回复这不是预期",
+        "extractor.py 对完整 body 扫描 Markdown 链接和纯文本 URL"
+      ],
+      "fixture": {
+        "kind": "sanitized_markdown_excerpt",
+        "body": "> NewPageActivity\n> [1784728778270](https://i.gkd.li/i/30271577)"
+      },
+      "expected": "该引用块中的链接不作为当前正文输入；代码块、图片链接、多链接混合规则仍需维护者审阅。",
+      "root_cause": "现象与预期有记录；最终 Markdown 排除规则尚未冻结。",
+      "redactions": []
+    },
+    {
+      "case_id": "P04",
+      "issue": "https://github.com/Lin-arm/GKD_subscription/issues/268",
+      "event": "issues.opened",
+      "evidence": "observed",
+      "symptom": "legacy 快照兼容与展示行为需要固定。",
+      "code_evidence": [
+        "snapshot_parser.py: appInfo 缺失或 null 时标记 is_legacy_snapshot",
+        "Issue #268 Bot comment 标注旧版快照且输出 Activity/设备信息"
+      ],
+      "fixture": {
+        "kind": "derived_redacted_shape_not_original",
+        "snapshot": {
+          "id": "<redacted>",
+          "activityId": "MailActivityGmail",
+          "appInfo": null,
+          "device": {
+            "model": "<redacted>",
+            "sdkInt": 33
+          },
+          "nodes": []
+        }
+      },
+      "expected": "可解析字段继续展示；缺少新版字段时标记 legacy，不擅自拒绝旧格式。",
+      "root_cause": "Bot legacy 展示可观察；原始 JSON/ZIP 未取得，合成结构不得当作原始快照。",
+      "redactions": [
+        "snapshot id",
+        "设备型号"
+      ]
+    },
+    {
+      "case_id": "P05",
+      "issue": "https://github.com/Lin-arm/GKD_subscription/issues/262",
+      "runs": [
+        "https://github.com/Lin-arm/GKD_subscription/actions/runs/42582510538"
+      ],
+      "event": "issues.opened",
+      "evidence": "confirmed",
+      "symptom": "快照缓存使用固定 Issue key 和宽 restore prefix。",
+      "code_evidence": [
+        "workflow: snapshots-${issue.number} 与 restore-keys snapshots-",
+        "既有调查记录：#465 的 cache write denied 属于 setup-uv 依赖缓存，不是快照缓存"
+      ],
+      "fixture": {
+        "kind": "synthetic_cache_metadata",
+        "issue_number": 465,
+        "key": "snapshots-465",
+        "restore_prefix": "snapshots-"
+      },
+      "expected": "无缓存时业务结果不变；缓存缺失/写入失败不得改变分析结果。",
+      "root_cause": "key 与 restore 配置由代码确认；依赖缓存日志不构成快照缓存失败证据。",
+      "redactions": []
+    },
+    {
+      "case_id": "P06",
+      "issue": "https://github.com/Lin-arm/GKD_subscription/issues/273",
+      "runs": [
+        "https://github.com/Lin-arm/GKD_subscription/actions/runs/30372498246",
+        "https://github.com/Lin-arm/GKD_subscription/actions/runs/30372532838"
+      ],
+      "event": "issues.opened + issues.edited",
+      "evidence": "observed",
+      "symptom": "短时间连续事件产生重复 Workflow 运行和重复 Bot 评论。",
+      "code_evidence": [
+        "Issue #273 关联运行与重复 Bot 评论记录",
+        "当前 workflow 未声明 concurrency"
+      ],
+      "fixture": {
+        "kind": "synthetic_event_sequence",
+        "events": [
+          {
+            "event": "issues",
+            "action": "opened"
+          },
+          {
+            "event": "issues",
+            "action": "edited"
+          }
+        ],
+        "same_issue": true
+      },
+      "expected": "同一 Issue 最终按最新状态收敛；重复运行不产生重复评论/标签副作用。",
+      "root_cause": "重复运行/评论现象有记录；不能仅凭此推断发生状态覆盖。",
+      "redactions": []
+    },
+    {
+      "case_id": "P07",
+      "issue": "https://github.com/Lin-arm/GKD_subscription/issues/353",
+      "event": "issue_comment.created",
+      "evidence": "observed",
+      "symptom": "连续评论补充快照后，Bot 汇总出现历史快照遗漏/来源混合。",
+      "code_evidence": [
+        "Issue #353 评论时间线中 Bot 汇总内容变化",
+        "当前 workflow find-comment@v4 未指定 direction；既有调查记录默认 first/nth=0"
+      ],
+      "fixture": {
+        "kind": "sanitized_comment_sequence",
+        "comments": [
+          {
+            "author": "issue_author",
+            "body": "[snapshot-A](<redacted-url>)"
+          },
+          {
+            "author": "issue_author",
+            "body": "[snapshot-B](<redacted-url>)"
+          }
+        ],
+        "history_bot_comment_present": true
+      },
+      "expected": "评论事件只使用 Issue 作者当前评论；不读取/合并历史评论，不转换评论区快照。",
+      "root_cause": "历史评论输入路径已由代码确认；遗漏现象有时间线证据。",
+      "redactions": [
+        "快照 URL 与 ID"
+      ]
+    },
+    {
+      "case_id": "P08",
+      "issue": "https://github.com/Lin-arm/GKD_subscription/issues/395",
+      "runs": [
+        "https://github.com/Lin-arm/GKD_subscription/actions/runs/37961646450",
+        "https://github.com/Lin-arm/GKD_subscription/actions/runs/37966225036",
+        "https://github.com/Lin-arm/GKD_subscription/actions/runs/37967823979"
+      ],
+      "event": "issue_comment.created then issues.edited",
+      "evidence": "observed",
+      "symptom": "评论补充快照后恢复；之后正文编辑再次按不含快照的正文触发缺失处理。",
+      "code_evidence": [
+        "Issue #395 评论与运行时间线",
+        "既有调查记录指出三次运行按时间先后，未证明重叠"
+      ],
+      "fixture": {
+        "kind": "synthetic_event_sequence",
+        "body": "正文不包含快照 URL",
+        "author_comment": "[snapshot](<redacted-attachment-url>)",
+        "events": [
+          "issue_comment.created",
+          "issues.edited"
+        ]
+      },
+      "expected": "作者当前评论只触发窄范围恢复；后续正文编辑独立校验当前正文，不继承评论快照。",
+      "root_cause": "输入来源不同有证据；该样本不能作为并发竞态证据。",
+      "redactions": [
+        "附件 URL"
+      ]
+    },
+    {
+      "case_id": "P09",
+      "issue": "https://github.com/Lin-arm/GKD_subscription/issues/405",
+      "event": "issues.opened",
+      "evidence": "observed",
+      "symptom": "截图 ZIP 被 Bot 当作可转换 GKD 附件展示。",
+      "code_evidence": [
+        "Issue #405 body 含 Screenshot_...gkd.zip",
+        "Bot comment 将 ZIP 显示为 GKD 链接",
+        "此前调查称 ZIP 仅含 JPG；本次无法重新下载核验"
+      ],
+      "fixture": {
+        "kind": "archive_members_unavailable",
+        "filename": "Screenshot_2026-10-19-13-54-15-663_li.songe.gkd.zip",
+        "observed_bot_output": "GKD 链接"
+      },
+      "expected": "附件存在/可下载/有效快照分开判定；无 JSON 或无效 ZIP 返回 invalid_attachment，不伪装为普通 GKD 链接。",
+      "root_cause": "Bot 降级展示可观察；ZIP 成员清单本次不可复核，根因仍待验证。",
+      "redactions": [
+        "未保存附件二进制"
+      ]
+    },
+    {
+      "case_id": "P10",
+      "issue": "https://github.com/Lin-arm/GKD_subscription/issues/422",
+      "event": "issues.opened",
+      "evidence": "confirmed",
+      "symptom": "Activity 完整类名在 helper 中截断为最后一段。",
+      "code_evidence": [
+        "Issue #422 记录完整类名到 SplashActivity 的截断",
+        "utils/common.py: short_activity_name 使用 rsplit('.',1)"
+      ],
+      "fixture": {
+        "kind": "synthetic_activity_values",
+        "activityId": "com.example.ui.SplashActivity",
+        "htmlText": "<tag attr=\"x\">&\""
+      },
+      "expected": "默认单行 summary 显示短类名；折叠详情显示完整类名；HTML 特殊字符转义。",
+      "root_cause": "截断实现由代码确认；details 展示为已记录设计，真实 GitHub 渲染尚未验证。",
+      "redactions": []
+    },
+    {
+      "case_id": "P11",
+      "issue": "https://github.com/Lin-arm/GKD_subscription/issues/445",
+      "event": "issue_comment.created then issues.edited",
+      "evidence": "observed",
+      "symptom": "评论补充快照后 Bot 恢复；正文编辑时再次出现缺失快照处理。",
+      "code_evidence": [
+        "Issue #445 评论时间线含作者附件评论与 Bot 快照输出",
+        "Issue #262 comments 中维护者同意移除评论区新旧快照混合识别"
+      ],
+      "fixture": {
+        "kind": "sanitized_event_sequence",
+        "body": "正文不包含快照 URL",
+        "current_author_comment": "<redacted ZIP attachment URL>",
+        "history_comment_present": true
+      },
+      "expected": "当前作者当前评论只承担恢复职责；后续正文编辑只分析正文；不合并历史评论。",
+      "root_cause": "产品边界已由用户与维护者确认；原始 webhook payload 未取得。",
+      "redactions": [
+        "附件 URL"
+      ]
+    },
+    {
+      "case_id": "P12",
+      "issue": "https://github.com/Lin-arm/GKD_subscription/issues/465",
+      "runs": [
+        "https://github.com/Lin-arm/GKD_subscription/actions/runs/42582510538"
+      ],
+      "event": "issues.opened",
+      "evidence": "observed",
+      "symptom": "ZIP 附件未输出快照详情，Bot 回退为普通 GKD 链接。",
+      "code_evidence": [
+        "Issue #465 body 与 Bot comment",
+        "snapshot_parser.py 下载/ZIP/JSON 异常被捕获并返回 None",
+        "此前调查记录称原始 ZIP 含时间戳 JSON 与 WEBP；本次无法下载核验"
+      ],
+      "fixture": {
+        "kind": "archive_metadata_unavailable",
+        "filename": "_MarketingPopupWebViewActivity-20261109155247-2.zip",
+        "historically_observed_members": [
+          "timestamp-named JSON",
+          "WEBP"
+        ],
+        "note": "来自既有调查记录，本次未重新核验。"
+      },
+      "expected": "下载、ZIP 成员筛选、JSON 解码、结构校验、SnapshotInfo 构建分别诊断；parse_failed 不得伪装为普通 GKD 链接。",
+      "root_cause": "静默失败与降级路径由代码确认；首次失败的具体阶段未证实。",
+      "redactions": [
+        "未保存附件二进制"
+      ]
+    }
+  ]
+}
