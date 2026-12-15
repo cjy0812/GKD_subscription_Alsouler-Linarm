@@ -50,30 +50,47 @@
 | 编号 | 生产问题 | 当前证据 | 计划处理方向 | 根因状态 |
 | --- | --- | --- | --- | --- |
 | P01 | 已关闭 Issue 编辑标题仍触发快照解析 | [#262](https://github.com/Lin-arm/GKD_subscription/issues/262) 第 1 项已勾选；当前 workflow 仅在 Job 条件中按事件和 payload state 过滤 | 明确事件活动类型与状态过滤；在执行副作用前再次读取当前 Issue 状态，避免陈旧 payload 决策 | 现象有记录；是否已彻底修复需回归验证 |
-| P02 | 空安全事件崩溃，例如 activity id 为 null | [#274 Actions 记录](https://github.com/Lin-arm/GKD_subscription/actions/runs/30454964267)；#262 第 2 项；Lin-arm 明确说明部分系统/启动/高负载场景可能拿不到 activityId | 对 activityId 等可空字段建立显式类型与空值分支；null 不得导致整个分析流程崩溃，并给出可操作提示 | null 属于真实输入情况；具体崩溃调用栈待从日志确认 |
-| P03 | issues-commit body 中引用的快照链接被误解析 | [#260 评论](https://github.com/Lin-arm/GKD_subscription/issues/260#issuecomment-5060273502)；#262 第 3 项 | 链接提取增加 Markdown 上下文/边界规则，排除引用、说明文本或非目标区域中的链接；用反例测试固定边界 | 误提取现象有记录；规则边界需通过样本确定 |
+| P02 | 空安全事件崩溃，例如 activity id 为 null | [#274 Actions 记录](https://github.com/Lin-arm/GKD_subscription/actions/runs/30454964267)；#262 第 2 项；Lin-arm 确认 activityId 在应用启动、系统应用和高负载等情况下可能为 null | 将 null 视为可能出现的元数据缺失状态；在格式化前做空值保护，提供明确提示，不得让整个分析 Job 崩溃 | **崩溃路径已由当前代码确认**：`_parse_snapshot()` 用 `data.get("activityId", "")`，JSON 显式 null 会保留为 `None`；`short_activity_name()` 随后执行 `"." in activity_id` 会触发 `TypeError`。生产日志是否正好走到该栈仍待核对 |
+| P03 | issues-commit body 中引用的快照链接被误解析 | [#260 评论](https://github.com/Lin-arm/GKD_subscription/issues/260#issuecomment-5060273502)；#262 第 3 项。维护者明确表示：引用内容中的快照链接不应作为本次 Issue 输入 | 链接提取增加 Markdown 上下文/边界规则，排除引用块、代码块和说明文本中的非目标链接；用反例测试固定边界 | 误提取现象与预期边界有记录；具体解析规则仍需通过样本测试确定 |
 | P04 | 旧版快照判定问题 | [#268 评论](https://github.com/Lin-arm/GKD_subscription/issues/268#issuecomment-5080449315)；#262 第 4 项 | 将“链接类型识别”和“快照版本/内容识别”拆开；明确旧版判定依据并建立版本样本测试 | 具体错误类型和判定规则待核验 |
-| P05 | 快照缓存功能失效/不可靠 | #262 第 5 项；当前 workflow 使用固定 key `snapshots-${issue.number}` 保存，并对 save-cache Job 设置 `continue-on-error: true` | 缓存只作为可丢弃性能层；改为不可变、版本化、按快照身份寻址的缓存键；缓存失败不得改变业务结果 | 固定 key 与静默失败配置可由代码确认；生产失败次数待日志确认 |
-| P06 | CI 未完成时用户操作可能触发重复 CI | [#273](https://github.com/Lin-arm/GKD_subscription/issues/273)；#262 第 6 项 | 增加按 Issue 编号的并发协调；运行时读取最新 Issue 状态并做幂等差异更新；明确 GitHub concurrency 对 pending run 的限制 | 重复运行现象有记录；是否导致最终状态覆盖需结合运行时间线确认 |
-| P07 | 执行中途快照被替换，流程未识别 | #262 评论补充 [#353](https://github.com/Lin-arm/GKD_subscription/issues/353) | 分析输入与副作用阶段绑定同一份快照身份/版本；执行前检查当前输入是否仍匹配本次分析，必要时中止并等待新运行收敛 | 现象有记录；竞态路径待复现 |
-| P08 | 补充快照后上下文/冲突导致 Issue 再次关闭 | #262 评论补充 [#395](https://github.com/Lin-arm/GKD_subscription/issues/395) | 统一恢复判定输入与状态 reducer；恢复条件必须来自本次有效分析结果及当前标签/状态，不允许不同 Job 使用互相矛盾的输入 | 现象有记录；具体冲突源待核验 |
-| P09 | 用户上传的文件并非快照 | #262 评论补充 [#405](https://github.com/Lin-arm/GKD_subscription/issues/405) | 将“附件存在”与“附件是有效快照”区分；需要通过文件类型/结构解析确认，不能仅凭附件 URL 命中判定 | 现象有记录；当前误判路径待测试复现 |
-| P10 | Activity 名称截断过多 | #262 评论补充 [#422](https://github.com/Lin-arm/GKD_subscription/issues/422)，记录 `com.fanli.android.basicarc.ui.activity.SplashActivity` 被截断为 `SplashActivity` | 保留原始完整标识；展示层可另行格式化，不得覆盖领域数据；建立 package/class 边界测试 | 输入输出样例有记录；截断函数位置待代码定位 |
-| P11 | 评论补充快照后，编辑正文又重新触发“缺失快照” | #262 评论补充 [#445](https://github.com/Lin-arm/GKD_subscription/issues/445) | 按已确定边界处理：评论事件只处理当前评论恢复；正文编辑只分析正文，不读取历史评论。补充明确的行为测试与用户提示，避免隐式依赖评论历史 | 现象有记录；本次属于明确收缩功能后的预期边界变化 |
-| P12 | 未加载快照具体信息 | #262 评论补充 [#465](https://github.com/Lin-arm/GKD_subscription/issues/465) | 将“链接可访问”“附件有效”“快照成功解析”“展示元数据”作为不同状态；解析失败需保留可诊断原因，不得把可访问等同于已加载 | 现象有记录；缺失字段与失败阶段待定位 |
+| P05 | 快照缓存功能不可靠 | #262 第 5 项；当前 workflow 使用固定 key `snapshots-${issue.number}`，并设置 `restore-keys: snapshots-`；save-cache Job 另有 `continue-on-error: true`。注意：[#465 运行日志](https://github.com/Lin-arm/GKD_subscription/actions/runs/42582510538)中的 `cache write denied` 来自 setup-uv 的**依赖缓存**，不是快照缓存；该次 `snapshots-465` 未命中，快照缓存保存 Job 因没有 `snapshots.json` 而跳过 | 缓存仅作可丢弃性能层；若保留，使用快照身份和 schema version 生成不可变 key；缓存失败不得影响业务结果 | 固定 Issue key 与 GitHub Cache 不可变语义构成结构性更新风险；#465 日志不构成“快照缓存写入权限失败”的证据。参考 [GitHub 缓存文档](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#cache-hits-and-misses) |
+| P06 | Issue 创建后短时间内再次编辑，触发重复 CI 和重复 Bot 评论 | [#262 第 6 项](https://github.com/Lin-arm/GKD_subscription/issues/262)；[#273 时间线](https://github.com/Lin-arm/GKD_subscription/issues/273)：Issue 在 15:15:53 与 15:16:18 各触发一次 `issues` Workflow（运行 [#30372498246](https://github.com/Lin-arm/GKD_subscription/actions/runs/30372498246)、[#30372532838](https://github.com/Lin-arm/GKD_subscription/actions/runs/30372532838)）；随后在 15:16:21、15:16:36 产生两条内容相同的 Bot 评论 | 增加按 Issue 编号的并发协调；执行副作用前重新读取最新状态并做幂等差异更新；明确 pending run 的队列策略 | **重复运行与重复评论已由时间线/运行记录确认**；当前 workflow 没有 concurrency 配置。GitHub 默认允许并发运行；并发组默认只保留一个 pending，后来的 pending 会替换之前的 pending，不能把它当 FIFO 队列 |
+| P07 | 多次评论补充快照后，Bot 汇总丢失先前评论中的快照 | [#353](https://github.com/Lin-arm/GKD_subscription/issues/353) 时间线：较早的 Bot 汇总包含 `ActivitySearch`，后续汇总加入 `PlayDetailActvity` 却遗漏 `ActivitySearch`。当前 `find-comment@v4` 未设置 `direction`，其默认值为 `first`、`nth=0`，会返回第一条匹配评论；Workflow 随后把该评论作为历史来源。隐藏旧评论的 GraphQL 查询也使用 `comments(first: 100)` 后 `head -1` | 按已确定边界删除历史评论合并、评论区转换和旧 Bot 评论查找/隐藏；正文事件只分析正文，评论事件只处理当前评论恢复 | **历史来源选取过旧评论的结构性原因已确认**；具体输出丢失由 #353 时间线佐证。参考 [find-comment v4 action.yml](https://github.com/peter-evans/find-comment/blob/v4/action.yml) |
+| P08 | 评论补充快照后，后续正文编辑再次触发缺失快照 | [#395](https://github.com/Lin-arm/GKD_subscription/issues/395) 对应运行依次为：issues [#37961646450](https://github.com/Lin-arm/GKD_subscription/actions/runs/37961646450)（16:47）、issue_comment [#37966225036](https://github.com/Lin-arm/GKD_subscription/actions/runs/37966225036)（17:26）、issues [#37967823979](https://github.com/Lin-arm/GKD_subscription/actions/runs/37967823979)（17:39）。评论运行恢复并重新打开 Issue；之后正文编辑运行仍只看到不含快照的正文，因而再次添加缺失标签并关闭 | 按已确认边界，评论事件只恢复当前评论所补充的快照；后续正文编辑只检查正文。将此作为明确的行为边界和回归测试，不把该样本误判为并发竞态 | **这组运行时间不重叠**，不能证明并发覆盖；它证明的是评论输入与正文输入的来源不同，以及正文不含快照时再次编辑会重新判缺失 |
+| P09 | 用户上传的文件并非快照，却被当作可转换链接 | [#405](https://github.com/Lin-arm/GKD_subscription/issues/405) 附件 ZIP 实际只包含 `Screenshot_2026-10-19-13-54-15-663_li.songe.gkd.jpg`，没有 JSON 快照文件；Bot 仍把它作为普通 GKD 链接展示 | 将“附件 URL 存在”“附件可下载”“附件是有效快照”分开判断；ZIP 内必须存在并通过结构校验的快照 JSON，否则返回附件无效提示 | **无效附件样本已实际检查**；当前提取器按 GitHub attachment URL 分类，解析失败后仍可能进入通用链接展示分支 |
+| P10 | Activity 名称截断过多 | #262 评论补充 [#422](https://github.com/Lin-arm/GKD_subscription/issues/422)，记录 `com.fanli.android.basicarc.ui.activity.SplashActivity` 被截断为 `SplashActivity`；当前 `short_activity_name()` 会取最后一个点号后的片段 | 始终保留原始完整类名；展示层再按产品约定决定完整显示或简写。**最终评论显示格式待用户确认** | 截断行为由代码确认；用户期望的最终展示格式尚待确认 |
+| P11 | 评论补充快照后，编辑正文又重新触发“缺失快照” | #262 评论补充 [#445](https://github.com/Lin-arm/GKD_subscription/issues/445)。当前 `_merge_links()` 在评论事件中合并旧 Bot 评论与当前评论；正文编辑时只提取正文。2026-12-05 用户提出删除评论区链接识别/转换，维护者同意，理由是新旧评论快照混杂、难以辨认链接归属 | 按已确认产品边界：评论只负责当前评论恢复；正文编辑只分析正文，不读取历史评论。明确告知用户正文编辑后不继承评论里的快照 | 现象与当前实现行为已确认；删除历史评论支持是用户与维护者明确同意的范围收缩 |
+| P12 | 有效快照未加载出具体信息 | [#465](https://github.com/Lin-arm/GKD_subscription/issues/465) 附件 ZIP 实际包含 `1794210767033.json` 和 `.webp`；JSON 含 `id`、`appId`、`activityId`、`appInfo`、`gkdAppInfo`、`device`、`nodes`。对应 [Actions 运行 #42582510538](https://github.com/Lin-arm/GKD_subscription/actions/runs/42582510538) 成功结束，但 Bot 只显示通用 GKD 链接 | 区分下载、ZIP 解包、JSON 识别、结构校验、元数据格式化各阶段；下载/解析失败必须保留错误类别，不能静默降级成“已加载” | 附件内容具备当前解析器所需的 JSON 文件名与主要字段；失败更可能发生在 CI 下载 GET 或解析调用链，但**根因尚未证实**，需增加阶段日志并用原始附件复测 |
 
-### 3.1 当前代码可直接确认的结构性风险
+### 3.1 生产样本与 Actions 运行证据复核
+
+本节将原始 Issue 现象与真实 Workflow 运行记录分开，防止把时间相关性直接当成根因：
+
+1. **#273 重复运行：** 两次 `issues` 运行分别在 15:15:53、15:16:18 启动，之后出现两条相同 Bot 评论。Issue 时间线记录了中间的标题重命名事件；这与 `issues.opened` 后紧接 `issues.edited` 的触发序列一致。当前 Workflow 没有 `concurrency` 配置，因此两次运行可并行执行。GitHub 文档说明默认允许并发；配置 concurrency 后默认也只保留一个 pending，后续 pending 会替换先前 pending。若需要保留排队事件，应显式评估 `queue: max`，但仍必须依赖每次执行时读取最新 Issue 状态来收敛，不能把它当作事务锁。参考 [GitHub concurrency 文档](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)。
+
+2. **#353 历史评论选取：** `peter-evans/find-comment@v4` 的默认 `direction` 是 `first`，默认 `nth` 是 `0`；当前 Workflow 没有覆盖这两个参数。它不是“自动取最新 Bot 评论”。因此后续评论事件可能拿到早期 Bot 汇总作为历史输入。另一个 GraphQL 查询也只取 `comments(first: 100)` 后用 `head -1` 选择第一条匹配评论。此历史评论路径已按产品决定整体删除，不需要再修补为复杂的历史合并器。
+
+3. **#395 不应作为并发证据：** 三次对应运行按时间先后完成，没有观察到运行重叠。评论事件恢复 Issue 后，后续正文编辑仍按正文自身内容判断；如果正文不含快照，再次添加缺失标签并关闭是当前边界下的预期行为。该样本应测试“评论恢复”和“正文重新校验”的语义，而不是据此声称发生了并发覆盖。
+
+4. **#405 与 #465 是不同类型的解析失败：** #405 附件只是 JPEG 截图 ZIP，不是快照；#465 附件则包含结构完整的 JSON 快照。两者都只输出通用 GKD 链接，说明当前用户可见结果没有区分“无效附件”和“有效附件下载/解析失败”。
+
+5. **缓存日志必须分清对象：** #465 运行中的 `snapshots-465` 是快照缓存 miss，保存 Job 因没有缓存文件而跳过；日志中 `cache write denied` 出现在 setup-uv 的 Post 步骤，属于 Python 依赖缓存。不得把它记录为快照缓存写权限失败。固定快照缓存 key 的不可变更新风险仍然存在，但需要独立验证。
+
+6. **#262 的评论功能收缩已有明确共识：** 2026-12-05 用户提出删除后续评论链接识别/转换，维护者回复同意。实施时应直接删除旧历史评论状态路径，而不是尝试修补旧 Bot 评论的排序、去重和隐藏逻辑。
+
+### 3.2 当前代码可直接确认的结构性风险
 
 以下不是根因推断，而是当前上游代码/配置中可直接观察到的事实：
 
 1. `issue_content_check.yml` 的 `issue_comment.created` 路径会查找旧 Bot 转换评论、读取历史链接，并在转换 Job 中查询 GraphQL Node ID、隐藏旧评论。这与本计划确定的评论功能边界不符。
 2. Workflow 定义了 `pre-check` 并输出 `needs_analysis`，但后续分析步骤使用的 `SKIP_ANALYSIS` 被固定表达式设置为 false；当前文件中未见将 `pre-check.outputs.needs_analysis` 接入分析条件的引用。应删除死逻辑或完成真实接线，不能保留误导性预检查。
-3. 当前缓存使用固定 Issue 级 key，且保存 Job `continue-on-error: true`。缓存写入失败可能被隐藏；GitHub Actions Cache 不应被当作可变数据库。
-4. `IssueChecker.analyze()` 同时接收正文、当前评论、历史评论内容和历史来源，并通过 `_merge_links()` 混合输入；这使评论历史成为隐式状态来源。
+3. 当前缓存使用固定 Issue 级 key，且保存 Job `continue-on-error: true`。GitHub Actions Cache 的既有 key 内容不可修改，固定 Issue key 无法可靠保存后续更新；但 #465 日志中的 `cache write denied` 属于 setup-uv 依赖缓存，不是快照缓存。
+4. `IssueChecker.analyze()` 同时接收正文、当前评论、历史评论内容和历史来源，并通过 `_merge_links()` 混合输入；`find-comment@v4` 当前又使用默认 `direction=first`、`nth=0`，因此旧 Bot 评论可能成为过期的隐式状态来源。
 5. 当前 `NetworkCheckResult` 汇总了成功、404 与 uncertain 链接，但上层 `IssueChecker._get_network_status()` 在存在任意成功链接时优先返回 `ok`，可能掩盖同批次其他失败链接。是否已导致具体生产误判，需用混合结果测试验证。
 6. 当前 `handle-recovery` 依赖多个 handler Job 的 skipped/result 状态；恢复路径与多个并行副作用节点耦合，增加了状态组合数量。
-7. 当前测试脚本 `scripts/python/tests/run_tests.sh` 通过 `git diff origin/main..HEAD` 判断是否执行测试；是否在 CI 中被调用、调用时是否具备 origin/main 引用，必须检查实际 workflow 配置，不能仅凭脚本存在认定测试已接入。
+7. 已检查当前 `.github/workflows/` 下全部 5 个 Workflow；没有任何一个调用 `scripts/python/tests/run_tests.sh`。`check_fix_push.yml` 与 `pull_request_check.yml` 执行的是 pnpm check/format/lint，并未运行 Python unittest/Ruff；Python 测试目前没有接入真实 CI 门禁。
 8. 当前 workflow 对分析输出和缓存数据使用 Job outputs 传递；需要为输出缺失、空字符串、超长数据和步骤失败定义明确行为。
+9. `issue_content_check.yml` 在 Workflow 顶层授予 `actions: write`，分析 Job 因而也继承写缓存权限；应按 Job 实际需要拆分权限，分析 Job 只读缓存，保存缓存的 Job 单独获得写权限。
 
 ## 4. 目标架构
 
