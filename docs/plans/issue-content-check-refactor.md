@@ -80,24 +80,24 @@
 
 ### 3.2 Activity 名称展示约定（P10）
 
-用户已确认采用“简写优先、完整值可展开”的展示方式：
+用户已确认采用“单行摘要入口、点击展开完整值”的展示方式：
 
-- 主视图只显示类名末尾部分，例如 `SplashActivity`，避免长包名挤占 Bot 评论。
-- 完整 Activity 类名必须保留在分析数据中，不得在解析阶段丢弃包名。
-- 在简写旁输出默认折叠的 GitHub Markdown HTML：
+- 默认只显示一行：`<strong>Activity：</strong> <code>SplashActivity</code>`。
+- 该行整体作为 `<details>` 的 `<summary>`，点击 Activity 简写即可展开完整限定类名；不额外增加“查看完整 Activity”一行，也不另设 Tooltip。
+- 推荐输出结构：
 
 ```html
 <details>
-<summary>查看完整 Activity</summary>
+<summary><strong>Activity：</strong> <code>SplashActivity</code></summary>
 
-`com.fanli.android.basicarc.ui.activity.SplashActivity`
-
+<code>com.fanli.android.basicarc.ui.activity.SplashActivity</code>
 </details>
 ```
 
-- GitHub 官方文档明确支持 `<details>` / `<summary>` 折叠内容，默认不带 `open` 属性即折叠；评论读者可主动展开。参考 [GitHub：Organizing information with collapsed sections](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/organizing-information-with-collapsed-sections)。
-- `title` 属性可作为额外 Tooltip 提示尝试，但不能替代折叠内容：触屏设备没有稳定的悬停交互，且不同 GitHub 客户端的 Tooltip 呈现不应作为核心可用性保证。
-- 测试需验证：短类名、完整限定类名、Activity 缺失/null、折叠默认状态、展开后完整字符串未截断/转义损坏。
+- 完整 Activity 类名必须保留在分析数据中，不得在解析阶段丢弃包名；展示层只负责生成简写和展开内容。
+- GitHub 官方文档确认 `<details>` / `<summary>` 可用于 Markdown 内容并默认折叠。实现时仍需通过实际 GitHub Issue/PR 评论渲染验证该嵌套 HTML 结构；若 GitHub 清洗或客户端渲染不符合预期，再回退到独立折叠块。
+- 测试需验证：短类名、完整限定类名、Activity 缺失/null、默认折叠、点击摘要可展开、完整字符串未截断/转义损坏，以及最终评论只占一行默认可见空间。
+
 ### 3.2 当前代码可直接确认的结构性风险
 
 以下不是根因推断，而是当前上游代码/配置中可直接观察到的事实：
